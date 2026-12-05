@@ -389,3 +389,33 @@ private final class MonitorFixture {
     monitor.shutdown()
     try? FileManager.default.removeItem(at: directory)
 }
+
+@Test @MainActor func androidEmulatorsAreProtectedAndTargetedByAVDID() async throws {
+    let fixture = try MonitorFixture()
+    defer { fixture.cleanup() }
+    let pixel = AgentDevice(id: "android:Pixel_API_37", name: "Pixel", state: "Booted", runtime: "android-37", platform: .android,
+                            android: .init(avdID: "Pixel_API_37", avdPath: "/tmp/avd/Pixel.avd", apiLevel: "37", serial: "emulator-5554"))
+    let toolchain = AndroidToolchain(sdkPath: "/sdk", avdHome: "/tmp/avd")
+    #expect(fixture.monitor.receiveSnapshot(try AgentInventory.decode(snapshot).merging(android: [pixel], toolchain: toolchain)))
+    #expect(fixture.monitor.receiveSnapshot(snapshot))
+    #expect(fixture.monitor.inventory.devices.map(\.id) == [deviceID, pixel.id])
+
+    fixture.monitor.setProtection(.init(enabled: true), for: pixel.id)
+    #expect(fixture.monitor.protectedCount == 1)
+    let blocked = await fixture.submit("shutdown", devices: [pixel.id])
+    #expect(blocked.isError)
+    #expect(fixture.runner.calls == 0)
+
+    let allowed = await fixture.submit("getprop", devices: ["booted"])
+    #expect(!allowed.isError)
+    try await fixture.waitFor(.started)
+    let started = try #require(fixture.monitor.events.last { $0.outcome == .started })
+    #expect(started.deviceIDs == [pixel.id])
+    #expect(started.deviceNames == ["Pixel"])
+    fixture.runner.finish()
+    try await fixture.waitFor(.succeeded)
+    #expect(fixture.monitor.events.last?.operationTitle != "getprop")
+
+    let unsupported = await fixture.submit("pbcopy", devices: [pixel.id])
+    #expect(unsupported.isError)
+}

@@ -5,6 +5,7 @@
 //  Created by Augusto Simionato on 11/09/26.
 //
 
+import AgentCore
 import Foundation
 import UniformTypeIdentifiers
 
@@ -12,22 +13,30 @@ nonisolated struct SharedItem: Identifiable, Hashable, Sendable {
     enum Location: Hashable, Sendable {
         case photos
         case files
+        case androidPictures
+        case androidDownloads
 
         var title: LocalizedStringResource {
             switch self {
             case .photos: "No app Fotos"
             case .files: "No app Arquivos"
+            case .androidPictures: "Em Imagens"
+            case .androidDownloads: "Em Downloads"
             }
         }
+
+        var isPhotoLibrary: Bool { self == .photos || self == .androidPictures }
     }
 
     let url: URL
     let location: Location
     let dateAdded: Date
+    var remotePath: String?
 
     var id: URL { url }
     var name: String { url.lastPathComponent }
-    var isDeletable: Bool { location == .files }
+    var isDeletable: Bool { location != .photos }
+    var isOnMac: Bool { remotePath == nil }
 }
 
 nonisolated enum SimulatorFiles {
@@ -136,5 +145,46 @@ nonisolated enum SimulatorFiles {
             number += 1
         }
         return candidate
+    }
+
+    // MARK: - Android
+
+    static func androidCacheDirectory(for avdID: String) -> URL {
+        URL.cachesDirectory.appending(path: "SimBuddy/AndroidShared/\(avdID)", directoryHint: .isDirectory)
+    }
+
+    static func androidCacheURL(for remotePath: String, avdID: String) -> URL {
+        let folder = remotePath.hasPrefix(AndroidCommands.picturesDirectory + "/") ? "Pictures" : "Download"
+        return androidCacheDirectory(for: avdID).appending(path: folder, directoryHint: .isDirectory)
+            .appending(path: (remotePath as NSString).lastPathComponent)
+    }
+
+    static func androidItem(remotePath: String, date: Date, avdID: String) -> SharedItem {
+        SharedItem(url: androidCacheURL(for: remotePath, avdID: avdID),
+                   location: remotePath.hasPrefix(AndroidCommands.picturesDirectory + "/") ? .androidPictures : .androidDownloads,
+                   dateAdded: date, remotePath: remotePath)
+    }
+
+    @concurrent
+    static func cache(_ url: URL, as item: SharedItem) async {
+        let directory = item.url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: item.url)
+        try? FileManager.default.copyItem(at: url, to: item.url)
+    }
+
+    @concurrent
+    static func pruneAndroidCache(avdID: String, keeping items: [SharedItem]) async {
+        let keep = Set(items.map { $0.url.standardizedFileURL })
+        let root = androidCacheDirectory(for: avdID)
+        for folder in ["Pictures", "Download"] {
+            for url in contents(of: root.appending(path: folder, directoryHint: .isDirectory)) where !keep.contains(url.standardizedFileURL) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    static func isCached(_ item: SharedItem) -> Bool {
+        FileManager.default.fileExists(atPath: item.url.path(percentEncoded: false))
     }
 }

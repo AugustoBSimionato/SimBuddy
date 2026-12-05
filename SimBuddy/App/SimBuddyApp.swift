@@ -26,6 +26,7 @@ struct SimBuddyApp: App {
 
         Settings {
             SettingsView()
+                .environment(viewModel)
         }
 
         MenuBarExtra("SimBuddy", systemImage: "platter.filled.top.iphone") {

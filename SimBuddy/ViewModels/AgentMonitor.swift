@@ -124,6 +124,11 @@ final class AgentMonitor {
     @discardableResult
     func receiveSnapshot(_ data: Data) -> Bool {
         guard let snapshot = try? AgentInventory.decode(data) else { return false }
+        return receiveSnapshot(snapshot.merging(android: inventory.devices.filter { $0.platform == .android }, toolchain: inventory.android))
+    }
+
+    @discardableResult
+    func receiveSnapshot(_ snapshot: AgentInventory) -> Bool {
         inventory = snapshot
         observedAt = Date()
         let suppressed = managedStateDevices.union(internalOperations.values.reduce(into: Set<String>()) { $0.formUnion($1) })
@@ -236,7 +241,7 @@ final class AgentMonitor {
             let id = UUID()
             let resultPath = persistence.directory.appending(path: "Results/\(id.uuidString).xcresult").path
             let plan: AgentExecutionPlan
-            do { plan = try OperationCatalog.plan(input, inventory: inventory, resultBundlePath: resultPath) }
+            do { plan = try OperationCatalog.plan(input, inventory: planningInventory, resultBundlePath: resultPath) }
             catch {
                 let definition = OperationCatalog.definitions.first { $0.name == input.operation }
                 let ids = input.devices.filter { id in inventory.devices.contains { $0.id == id } }
@@ -247,10 +252,7 @@ final class AgentMonitor {
             }
             var frozen = input
             if !["create", "pair", "unpair", "pair_activate"].contains(input.operation) {
-                frozen.devices = plan.commands.compactMap { command in
-                    command.arguments.first { argument in inventory.devices.contains { $0.id == argument } }
-                }
-                if input.operation == "test" { frozen.devices = input.devices.flatMap { target in target == "booted" ? inventory.devices.filter { $0.state == "Booted" }.map(\.id) : target == "all" ? inventory.devices.map(\.id) : [target] } }
+                frozen.devices = plan.targetIDs
             }
             let job = Job(id: id, request: request, input: frozen, plan: plan)
             record(event(for: job, outcome: .requested))
@@ -269,9 +271,17 @@ final class AgentMonitor {
         for old in completed.prefix(max(0, completed.count - 100)) { jobs[old.id] = nil }
     }
 
+    private var planningInventory: AgentInventory {
+        var inventory = inventory
+        inventory.reservedAndroidPorts = AndroidPortReservations.shared.reserved
+        return inventory
+    }
+
     private func execute(_ job: Job) async {
         var reserved: Set<String> = []
+        var ports: Set<Int> = []
         defer {
+            AndroidPortReservations.shared.release(ports)
             activeDevices.subtract(reserved); managedStateDevices.subtract(reserved)
             job.runner = nil; job.task = nil
             pruneCompletedOperations()
@@ -281,10 +291,11 @@ final class AgentMonitor {
                 if observedAt == nil || Date().timeIntervalSince(observedAt!) > 3 {
                     guard await refreshInventory?() == true else { throw AgentFailure("Simulator inventory unavailable.", code: .unavailable) }
                 }
-                let plan = try OperationCatalog.plan(job.input, inventory: inventory, resultBundlePath: job.plan.resultBundlePath)
+                let plan = try OperationCatalog.plan(job.input, inventory: planningInventory, resultBundlePath: job.plan.resultBundlePath)
                 try AgentPolicy.check(category: plan.category, deviceIDs: plan.deviceIDs, settings: settings)
                 if activeDevices.isDisjoint(with: plan.deviceIDs) {
                     job.plan = plan; reserved = Set(plan.deviceIDs); activeDevices.formUnion(reserved)
+                    ports = plan.androidPorts; AndroidPortReservations.shared.insert(ports)
                     if ["boot", "shutdown", "reboot", "erase", "delete", "create", "clone", "test", "pair", "unpair", "pair_activate"].contains(plan.operation) {
                         managedStateDevices.formUnion(reserved)
                     }

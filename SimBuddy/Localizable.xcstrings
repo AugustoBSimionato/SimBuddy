@@ -25921,7 +25921,51 @@
           }
         }
       }
-    }
+    },
+    "%lld em execução de %lld simuladores e emuladores disponíveis" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld em execução de %2$lld simuladores e emuladores disponíveis"
+          }
+        }
+      }
+    },
+    "Android" : {},
+    "Android SDK" : {},
+    "Apagar dados do app" : {},
+    "Apagar dados do emulador" : {},
+    "Consultar propriedades do sistema" : {},
+    "Copiar caminho do AVD" : {},
+    "Copiar identificadores" : {},
+    "Copiar nome do AVD" : {},
+    "Crie simuladores no Xcode ou emuladores no Android Studio para gerenciá-los aqui." : {},
+    "Desligar emulador" : {},
+    "Em Downloads" : {},
+    "Em Imagens" : {},
+    "Em emuladores Android, a barra de status usa o modo de demonstração do sistema: a operadora não é alterada, a hora usa o formato HH:MM e o tipo de rede celular pode ser ignorado." : {},
+    "Emulador" : {},
+    "Escolher arquivos para enviar ao emulador" : {},
+    "Excluir %lld emuladores?" : {},
+    "Excluir %lld itens do emulador?" : {},
+    "Excluir %lld simuladores?" : {},
+    "Excluir do emulador" : {},
+    "Excluir do emulador os itens selecionados" : {},
+    "Excluir emulador" : {},
+    "Excluir emulador?" : {},
+    "Excluir simulador?" : {},
+    "Excluir “%@” do emulador?" : {},
+    "Iniciar emulador" : {},
+    "Inicie o emulador para enviar arquivos." : {},
+    "Inicie o emulador para listar os apps" : {},
+    "Ler logs do sistema" : {},
+    "Mostrar emuladores do Android Studio" : {},
+    "O Android SDK não foi encontrado." : {},
+    "O emulador e todos os seus dados serão removidos permanentemente." : {},
+    "Os emuladores e todos os seus dados serão removidos permanentemente." : {},
+    "Reiniciar emulador" : {},
+    "Solte arquivos na bandeja para enviá-los ao emulador: imagens e vídeos vão para Imagens/SimBuddy e aparecem no app de fotos; o resto vai para Downloads/SimBuddy." : {}
   },
   "version" : "1.3"
 }

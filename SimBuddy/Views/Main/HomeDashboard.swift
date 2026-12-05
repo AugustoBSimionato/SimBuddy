@@ -109,7 +109,10 @@ struct HomeDashboard: View {
 
     private var summary: String {
         if store.simulators.isEmpty {
-            return "Crie simuladores no Xcode para gerenciá-los aqui."
+            return String(localized: "Crie simuladores no Xcode ou emuladores no Android Studio para gerenciá-los aqui.")
+        }
+        if store.simulators.contains(where: \.isAndroid) {
+            return String(localized: "\(store.bootedSimulators.count) em execução de \(store.simulators.count) simuladores e emuladores disponíveis")
         }
         return String(localized: "\(store.bootedSimulators.count) em execução de \(store.simulators.count) simuladores disponíveis")
     }

@@ -85,7 +85,16 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate {
 
 extension AgentEvent {
     var operationTitle: String {
+        let android = !deviceIDs.isEmpty && deviceIDs.allSatisfy { $0.hasPrefix("android:") }
         switch operation {
+        case "boot" where android: return String(localized: "Iniciar emulador")
+        case "shutdown" where android: return String(localized: "Desligar emulador")
+        case "reboot" where android: return String(localized: "Reiniciar emulador")
+        case "erase" where android: return String(localized: "Apagar dados do emulador")
+        case "delete" where android: return String(localized: "Excluir emulador")
+        default: break
+        }
+        return switch operation {
         case "boot": String(localized: "Iniciar simulador")
         case "shutdown": String(localized: "Desligar simulador")
         case "reboot": String(localized: "Reiniciar simulador")
@@ -137,6 +146,9 @@ extension AgentEvent {
         case "keychain.add-cert": String(localized: "Adicionar certificado")
         case "icloud_sync": String(localized: "Sincronizar iCloud")
         case "logverbose": String(localized: "Alterar logs detalhados")
+        case "getprop": String(localized: "Consultar propriedades do sistema")
+        case "logcat": String(localized: "Ler logs do sistema")
+        case "clear_app_data": String(localized: "Apagar dados do app")
         case "test": String(localized: "Executar testes")
         case "list_simulators": String(localized: "Listar simuladores")
         case "describe_operations": String(localized: "Consultar operações disponíveis")

@@ -5,6 +5,7 @@
 //  Created by Augusto Simionato on 16/08/25.
 //
 
+import AgentCore
 import Foundation
 
 nonisolated enum Shell {
@@ -25,10 +26,10 @@ nonisolated enum Shell {
         static let success = Result(exitCode: 0, standardOutput: Data(), standardError: "")
     }
 
-    static func run(_ executable: String, _ arguments: [String]) async -> Result {
+    static func run(_ executable: String, _ arguments: [String], environment: [String: String] = [:]) async -> Result {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: runSynchronously(executable, arguments))
+                continuation.resume(returning: runSynchronously(executable, arguments, environment: environment))
             }
         }
     }
@@ -37,10 +38,13 @@ nonisolated enum Shell {
         await run("/usr/bin/xcrun", ["simctl"] + arguments)
     }
 
-    private static func runSynchronously(_ executable: String, _ arguments: [String]) -> Result {
+    private static func runSynchronously(_ executable: String, _ arguments: [String], environment: [String: String]) -> Result {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        if !environment.isEmpty {
+            process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
+        }
 
         let standardOutput = Pipe()
         let standardError = Pipe()
@@ -191,5 +195,89 @@ nonisolated struct SimctlClient: SimulatorClient {
     }
     func clearStatusBar(_ target: Shell.StatusBarTarget) async -> Shell.Result {
         await Shell.clearStatusBar(target)
+    }
+}
+
+// MARK: - Android
+
+protocol AndroidEmulatorClient: Sendable {
+    func toolchain(override: String?) -> AndroidToolchain?
+    func devices(_ toolchain: AndroidToolchain) async -> [AgentDevice]?
+    func run(_ commands: [AgentCommand]) async -> Shell.Result
+}
+
+nonisolated struct AdbClient: AndroidEmulatorClient {
+    private let cache = AndroidSerialCache()
+
+    func toolchain(override: String?) -> AndroidToolchain? {
+        AndroidToolchain.locate(override: override)
+    }
+
+    func devices(_ toolchain: AndroidToolchain) async -> [AgentDevice]? {
+        await AndroidInventory.load(toolchain: toolchain, cache: cache) { command in
+            guard command.arguments == ["devices"] else { return await ManagedProcess().run(command) }
+            let result = await Shell.run(command.executable, command.arguments, environment: command.environment)
+            return AgentProcessResult(exitCode: result.exitCode, output: String(decoding: result.standardOutput, as: UTF8.self),
+                                      errorOutput: result.standardError)
+        }
+    }
+
+    func run(_ commands: [AgentCommand]) async -> Shell.Result {
+        var output = Data()
+        for command in commands {
+            let result = await ManagedProcess(outputLimit: 1_048_576).run(command)
+            output.append(Data(result.output.utf8))
+            guard result.succeeded else {
+                return Shell.Result(exitCode: result.exitCode == 0 ? -1 : result.exitCode, standardOutput: output, standardError: result.errorOutput)
+            }
+        }
+        return Shell.Result(exitCode: 0, standardOutput: output, standardError: "")
+    }
+}
+
+nonisolated extension AndroidEmulatorClient {
+    func boot(_ simulator: Simulator, toolchain: AndroidToolchain, port: Int) async -> Shell.Result {
+        guard let avd = simulator.android?.avdID else { return .failure("AVD") }
+        return await run(AndroidCommands.boot(toolchain, avd: avd, port: port))
+    }
+
+    func shutdown(_ simulator: Simulator, toolchain: AndroidToolchain) async -> Shell.Result {
+        guard let serial = simulator.android?.serial else { return .success }
+        return await run(AndroidCommands.shutdown(toolchain, serial: serial))
+    }
+
+    func delete(_ simulator: Simulator, toolchain: AndroidToolchain) async -> Shell.Result {
+        guard let android = simulator.android else { return .failure("AVD") }
+        do {
+            return await run(try AndroidCommands.delete(toolchain, avdID: android.avdID, avdPath: android.avdPath, serial: android.serial))
+        } catch {
+            return .failure(error.localizedDescription)
+        }
+    }
+
+    func installedApps(_ simulator: Simulator, toolchain: AndroidToolchain) async -> [SimulatorMetrics.App] {
+        guard let serial = simulator.android?.serial else { return [] }
+        let result = await run([AndroidCommands.shell(toolchain, serial, [["pm", "list", "packages", "-3"]])])
+        guard result.succeeded else { return [] }
+        return String(decoding: result.standardOutput, as: UTF8.self)
+            .split(whereSeparator: \.isNewline)
+            .compactMap { line in line.hasPrefix("package:") ? String(line.dropFirst("package:".count)) : nil }
+            .map { SimulatorMetrics.App(bundleIdentifier: $0, name: $0) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func statusBar(_ commands: [[String]], on simulators: [Simulator], toolchain: AndroidToolchain) async -> Shell.Result {
+        for simulator in simulators {
+            guard let serial = simulator.android?.serial else { continue }
+            let result = await run([AndroidCommands.shell(toolchain, serial, commands)])
+            if !result.succeeded { return result }
+        }
+        return .success
+    }
+}
+
+nonisolated extension Shell.Result {
+    static func failure(_ message: String) -> Self {
+        Self(exitCode: -1, standardOutput: Data(), standardError: message)
     }
 }

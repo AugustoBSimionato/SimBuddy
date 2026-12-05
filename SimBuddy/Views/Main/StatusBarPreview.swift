@@ -8,9 +8,57 @@
 import SwiftUI
 
 struct StatusBarPreview: View {
+    enum Style { case apple, android }
+
     let overrides: StatusBarOverrides
+    var style: Style = .apple
 
     var body: some View {
+        switch style {
+        case .apple: applePreview
+        case .android: androidPreview
+        }
+    }
+
+    private var androidPreview: some View {
+        HStack(spacing: 0) {
+            Text(verbatim: displayedTime)
+                .font(.system(size: 14, weight: .medium))
+                .monospacedDigit()
+                .dimmed(!overrides.overridesTime)
+
+            Spacer()
+
+            Circle()
+                .fill(.black)
+                .frame(width: 14, height: 14)
+
+            Spacer()
+
+            HStack(spacing: 4) {
+                if overrides.wifiMode == .active {
+                    Image(systemName: "wifi", variableValue: Double(overrides.wifiBars) / 3)
+                        .dimmed(!overrides.overridesWiFi)
+                }
+                if overrides.cellularMode != .notSupported {
+                    Image(systemName: "cellularbars",
+                          variableValue: overrides.cellularMode == .active ? Double(overrides.cellularBars) / 4 : 0)
+                        .dimmed(!overrides.overridesCellular)
+                }
+                AndroidBatteryGlyph(level: overrides.batteryLevel / 100, charging: overrides.batteryState != .discharging)
+                    .dimmed(!overrides.overridesBatteryLevel && !overrides.overridesBatteryState)
+            }
+            .font(.system(size: 12, weight: .medium))
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 380, minHeight: 32)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Pré-visualização da barra de status")
+    }
+
+    private var applePreview: some View {
         HStack(spacing: 0) {
             Text(verbatim: displayedTime)
                 .font(.system(size: 15, weight: .semibold))
@@ -66,6 +114,28 @@ struct StatusBarPreview: View {
             )
             .dimmed(!overrides.overridesWiFi)
         }
+    }
+}
+
+private struct AndroidBatteryGlyph: View {
+    let level: Double
+    let charging: Bool
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(.primary.opacity(0.3))
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(.primary)
+                .frame(height: max(0, 14 * level))
+            if charging {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 7, weight: .black))
+                    .foregroundStyle(.background)
+                    .frame(maxHeight: .infinity)
+            }
+        }
+        .frame(width: 8, height: 14)
     }
 }
 

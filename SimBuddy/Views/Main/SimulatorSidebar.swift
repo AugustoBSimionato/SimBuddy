@@ -71,9 +71,15 @@ struct SimulatorSidebar: View {
                 Task { await store.delete(Set(simulators.map(\.id))) }
             }
         } message: { simulators in
-            Text(simulators.count == 1
-                ? "O simulador e todos os seus dados serão removidos permanentemente."
-                : "Os simuladores e todos os seus dados serão removidos permanentemente.")
+            if simulators.allSatisfy(\.isAndroid) {
+                Text(simulators.count == 1
+                    ? "O emulador e todos os seus dados serão removidos permanentemente."
+                    : "Os emuladores e todos os seus dados serão removidos permanentemente.")
+            } else {
+                Text(simulators.count == 1
+                    ? "O simulador e todos os seus dados serão removidos permanentemente."
+                    : "Os simuladores e todos os seus dados serão removidos permanentemente.")
+            }
         }
     }
 
@@ -89,7 +95,10 @@ struct SimulatorSidebar: View {
 
     private var deletionTitle: String {
         let count = pendingDeletion?.count ?? 0
-        return count == 1 ? "Excluir simulador?" : "Excluir \(count) simuladores?"
+        if pendingDeletion?.allSatisfy(\.isAndroid) == true {
+            return count == 1 ? String(localized: "Excluir emulador?") : String(localized: "Excluir \(count) emuladores?")
+        }
+        return count == 1 ? String(localized: "Excluir simulador?") : String(localized: "Excluir \(count) simuladores?")
     }
 
 
@@ -174,13 +183,13 @@ private struct SimulatorContextMenu: View {
             if canBoot || canShutdown {
                 Divider()
             }
-            Button("Copiar UDID", systemImage: "doc.on.doc") {
-                let udids = simulators.map(\.udid)
+            Button(simulators.only?.identifierTitle ?? "Copiar identificadores", systemImage: "doc.on.doc") {
+                let identifiers = simulators.map(\.copyableIdentifier)
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(udids.joined(separator: "\n"), forType: .string)
+                NSPasteboard.general.setString(identifiers.joined(separator: "\n"), forType: .string)
             }
             if let simulator = simulators.only, let dataURL = simulator.dataURL {
-                Button("Copiar caminho do simulador", systemImage: "document.on.document") {
+                Button(simulator.isAndroid ? "Copiar caminho do AVD" : "Copiar caminho do simulador", systemImage: "document.on.document") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(dataURL.path(percentEncoded: false), forType: .string)
                 }
@@ -189,7 +198,7 @@ private struct SimulatorContextMenu: View {
                 }
             }
             Divider()
-            Button("Excluir simulador", systemImage: "trash", role: .destructive) {
+            Button(simulators.allSatisfy(\.isAndroid) ? "Excluir emulador" : "Excluir simulador", systemImage: "trash", role: .destructive) {
                 requestDeletion(simulators)
             }
         }
@@ -224,7 +233,7 @@ private struct SimulatorContextMenu: View {
                         .disabled(true)
                 }
             } else {
-                Button("Selecione o simulador para carregar os apps") {}
+                Button(simulator.isAndroid && !simulator.isBooted ? "Inicie o emulador para listar os apps" : "Selecione o simulador para carregar os apps") {}
                     .disabled(true)
             }
         }

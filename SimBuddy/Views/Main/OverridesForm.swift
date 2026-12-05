@@ -28,7 +28,14 @@ struct OverridesForm: View {
       } else {
         VStack(spacing: 0) {
           Picker("Seção do simulador", selection: $panel) {
-            Text("Simulador").tag(SimulatorDetailPanel.simulator)
+            Group {
+              if store.selectionIncludesAndroid && !store.selectionIncludesApple {
+                Text("Emulador")
+              } else {
+                Text("Simulador")
+              }
+            }
+            .tag(SimulatorDetailPanel.simulator)
             Text("Proteção contra agentes").tag(SimulatorDetailPanel.protection)
           }
           .pickerStyle(.segmented)
@@ -107,7 +114,11 @@ private struct SimulatorCustomizationForm: View {
 
     Form {
       Section {
-        StatusBarPreview(overrides: store.overrides)
+        StatusBarPreview(overrides: store.overrides, style: onlyAndroid ? .android : .apple)
+      } footer: {
+        if store.selectionIncludesAndroid {
+          Text("Em emuladores Android, a barra de status usa o modo de demonstração do sistema: a operadora não é alterada, a hora usa o formato HH:MM e o tipo de rede celular pode ser ignorado.")
+        }
       }
 
       Section("Hora e bateria") {
@@ -191,13 +202,15 @@ private struct SimulatorCustomizationForm: View {
           .fixedSize()
         }
 
-        OverrideRow("Operadora", isOn: $store.overrides.overridesOperatorName) {
-          TextField(
-            "Operadora", text: $store.overrides.operatorName, prompt: Text("Nome da operadora")
-          )
-          .labelsHidden()
-          .multilineTextAlignment(.trailing)
-          .frame(maxWidth: 200)
+        if !onlyAndroid {
+          OverrideRow("Operadora", isOn: $store.overrides.overridesOperatorName) {
+            TextField(
+              "Operadora", text: $store.overrides.operatorName, prompt: Text("Nome da operadora")
+            )
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            .frame(maxWidth: 200)
+          }
         }
       }
 
@@ -205,6 +218,8 @@ private struct SimulatorCustomizationForm: View {
     }
     .formStyle(.grouped)
   }
+
+  private var onlyAndroid: Bool { store.selectionIncludesAndroid && !store.selectionIncludesApple }
 }
 
 private struct SimulatorAgentProtectionView: View {

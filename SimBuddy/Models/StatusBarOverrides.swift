@@ -63,6 +63,16 @@ nonisolated struct StatusBarOverrides: Equatable, Sendable {
         }
         return arguments
     }
+
+    var androidParameters: [String: String] {
+        var parameters: [String: String] = [:]
+        var iterator = arguments.makeIterator()
+        while let flag = iterator.next(), let value = iterator.next() {
+            parameters[String(flag.dropFirst(2))] = value
+        }
+        parameters["operatorName"] = nil
+        return parameters
+    }
 }
 
 nonisolated enum BatteryState: String, CaseIterable, Identifiable, Sendable {

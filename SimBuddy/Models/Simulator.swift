@@ -5,6 +5,7 @@
 //  Created by Augusto Simionato on 16/08/25.
 //
 
+import AgentCore
 import Foundation
 
 nonisolated struct Simulator: Identifiable, Hashable, Sendable {
@@ -32,13 +33,21 @@ nonisolated struct Simulator: Identifiable, Hashable, Sendable {
     let deviceType: String
     let dataURL: URL?
     var state: State
+    var platform: AgentPlatform = .apple
+    var android: AndroidDeviceInfo?
 
     var id: String { udid }
     var isBooted: Bool { state == .booted }
-    var supportsFileSharing: Bool { runtime.platform == "iOS" || runtime.platform == "visionOS" }
+    var isAndroid: Bool { platform == .android }
+    var supportsFileSharing: Bool { isAndroid || runtime.platform == "iOS" || runtime.platform == "visionOS" }
+    var identifierTitle: LocalizedStringResource { isAndroid ? "Copiar nome do AVD" : "Copiar UDID" }
+    var copyableIdentifier: String { android?.avdID ?? udid }
 
     var deviceTypeName: String {
-        deviceType
+        if isAndroid {
+            return android?.deviceName.map { $0.replacing("_", with: " ").capitalized } ?? name
+        }
+        return deviceType
             .split(separator: ".")
             .last
             .map { String($0).replacing("-", with: " ") } ?? name
@@ -61,17 +70,28 @@ nonisolated struct Simulator: Identifiable, Hashable, Sendable {
         case .watch: "applewatch"
         case .tv: "appletv"
         case .vision: "vision.pro"
+        case .androidPhone: "candybarphone"
+        case .androidTablet: "rectangle.portrait"
+        case .androidWatch: "watch.analog"
+        case .androidTV: "tv"
         case .other: "square.dashed"
         }
     }
 
     fileprivate enum Family: Int, Comparable {
-        case iPhone, iPad, watch, tv, vision, other
+        case iPhone, iPad, watch, tv, vision, androidPhone, androidTablet, androidWatch, androidTV, other
 
         static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
     fileprivate var family: Family {
+        if isAndroid {
+            let identifier = (android?.deviceName ?? "") + " " + name
+            if identifier.localizedCaseInsensitiveContains("tablet") { return .androidTablet }
+            if identifier.localizedCaseInsensitiveContains("wear") { return .androidWatch }
+            if identifier.localizedCaseInsensitiveContains("tv") { return .androidTV }
+            return .androidPhone
+        }
         let identifier = deviceType.isEmpty ? name : deviceType
         if identifier.localizedCaseInsensitiveContains("iPhone") { return .iPhone }
         if identifier.localizedCaseInsensitiveContains("iPad") { return .iPad }
@@ -99,10 +119,22 @@ nonisolated struct Runtime: Hashable, Comparable, Sendable {
     let platform: String
     let version: String
 
-    var name: String { "\(platform) \(version)" }
+    var isAndroid: Bool { platform == "Android" }
+
+    var name: String {
+        guard isAndroid else { return "\(platform) \(version)" }
+        let api = version.hasSuffix(".0") ? String(version.dropLast(2)) : version
+        if let release = AndroidInventory.versionName(apiLevel: version) { return "Android \(release) · API \(api)" }
+        return "Android · API \(api)"
+    }
 
     init(identifier: String) {
         self.identifier = identifier
+        if identifier.hasPrefix("android-") {
+            platform = "Android"
+            version = String(identifier.dropFirst("android-".count))
+            return
+        }
 
         // com.apple.CoreSimulator.SimRuntime.iOS-26-0 → ("iOS", "26.0")
         let components = identifier.split(separator: ".").last.map { $0.split(separator: "-") } ?? []
@@ -112,7 +144,7 @@ nonisolated struct Runtime: Hashable, Comparable, Sendable {
     }
 
     private var platformOrder: Int {
-        ["iOS", "watchOS", "tvOS", "visionOS"].firstIndex(of: platform) ?? .max
+        ["iOS", "watchOS", "tvOS", "visionOS", "Android"].firstIndex(of: platform) ?? .max
     }
 
     static func < (lhs: Runtime, rhs: Runtime) -> Bool {
@@ -135,9 +167,30 @@ nonisolated enum SimulatorList {
         let dataPath: String?
     }
 
+    static func sorted(_ simulators: [Simulator]) -> [Simulator] {
+        simulators.sorted {
+            if $0.runtime != $1.runtime { return $0.runtime < $1.runtime }
+            if $0.family != $1.family { return $0.family < $1.family }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    static func android(from device: AgentDevice) -> Simulator {
+        Simulator(
+            udid: device.id,
+            name: device.name,
+            runtime: Runtime(identifier: device.runtime),
+            deviceType: device.android?.deviceName ?? "",
+            dataURL: device.android.map { URL(filePath: $0.avdPath, directoryHint: .isDirectory) },
+            state: .init(device.state),
+            platform: .android,
+            android: device.android
+        )
+    }
+
     static func decode(_ data: Data) throws -> [Simulator] {
         let response = try JSONDecoder().decode(Response.self, from: data)
-        return response.devices
+        return sorted(response.devices
             .flatMap { identifier, entries in
                 let runtime = Runtime(identifier: identifier)
                 return entries
@@ -152,11 +205,6 @@ nonisolated enum SimulatorList {
                             state: .init($0.state)
                         )
                     }
-            }
-            .sorted {
-                if $0.runtime != $1.runtime { return $0.runtime < $1.runtime }
-                if $0.family != $1.family { return $0.family < $1.family }
-                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
-            }
+            })
     }
 }

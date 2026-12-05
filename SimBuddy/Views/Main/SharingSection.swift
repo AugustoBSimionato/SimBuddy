@@ -29,7 +29,11 @@ struct SharingSection: View {
         } header: {
             Text("Compartilhamento")
         } footer: {
-            Text("Solte arquivos na bandeja para enviá-los ao simulador: imagens e vídeos vão para o app Fotos; o resto, para o app Arquivos. Itens do Fotos só podem ser excluídos no próprio simulador.")
+            if store.selectedSimulator?.isAndroid == true {
+                Text("Solte arquivos na bandeja para enviá-los ao emulador: imagens e vídeos vão para Imagens/SimBuddy e aparecem no app de fotos; o resto vai para Downloads/SimBuddy.")
+            } else {
+                Text("Solte arquivos na bandeja para enviá-los ao simulador: imagens e vídeos vão para o app Fotos; o resto, para o app Arquivos. Itens do Fotos só podem ser excluídos no próprio simulador.")
+            }
         }
     }
 }
@@ -71,7 +75,7 @@ private struct SharedFilesTray: View {
         ) { items in
             Button("Excluir", role: .destructive) {
                 selection.subtract(items.map(\.id))
-                Task { await store.deleteSharedItems(items) }
+                Task { await store.deleteSharedItems(items, from: simulator) }
             }
         } message: { _ in
             Text("Esta ação não pode ser desfeita.")
@@ -153,13 +157,13 @@ private struct SharedFilesTray: View {
             Button("Enviar arquivos…", systemImage: "plus") {
                 store.isImportingFiles = true
             }
-            .help("Escolher arquivos para enviar ao simulador")
+            .help(simulator.isAndroid ? Text("Escolher arquivos para enviar ao emulador") : Text("Escolher arquivos para enviar ao simulador"))
             .disabled(!store.canShare(with: simulator))
 
             Button("Excluir", systemImage: "minus") {
                 requestDeletion(of: selectedItems)
             }
-            .help("Excluir do simulador os itens selecionados")
+            .help(simulator.isAndroid ? Text("Excluir do emulador os itens selecionados") : Text("Excluir do simulador os itens selecionados"))
             .disabled(!selectedItems.contains(where: \.isDeletable))
 
             Spacer()
@@ -170,7 +174,7 @@ private struct SharedFilesTray: View {
                         .controlSize(.small)
                     Text("Enviando…")
                 } else if !simulator.isBooted {
-                    Text("Inicie o simulador para enviar arquivos.")
+                    simulator.isAndroid ? Text("Inicie o emulador para enviar arquivos.") : Text("Inicie o simulador para enviar arquivos.")
                 }
             }
             .foregroundStyle(.secondary)
@@ -186,18 +190,31 @@ private struct SharedFilesTray: View {
         Button("Visualização Rápida", systemImage: "eye") {
             previewedURL = item.url
         }
-        Button("Mostrar no Finder", systemImage: "folder") {
-            NSWorkspace.shared.activateFileViewerSelecting(targets.map(\.url))
+        if targets.allSatisfy(\.isOnMac) {
+            Button("Mostrar no Finder", systemImage: "folder") {
+                NSWorkspace.shared.activateFileViewerSelecting(targets.map(\.url))
+            }
         }
         Divider()
-        Button("Excluir do simulador", systemImage: "trash", role: .destructive) {
+        Button(role: .destructive) {
             requestDeletion(of: targets)
+        } label: {
+            Label {
+                simulator.isAndroid ? Text("Excluir do emulador") : Text("Excluir do simulador")
+            } icon: {
+                Image(systemName: "trash")
+            }
         }
         .disabled(!targets.contains(where: \.isDeletable))
     }
 
     private var deletionTitle: String {
         guard let items = pendingDeletion else { return "" }
+        if simulator.isAndroid {
+            return items.count == 1
+                ? String(localized: "Excluir “\(items[0].name)” do emulador?")
+                : String(localized: "Excluir \(items.count) itens do emulador?")
+        }
         return items.count == 1
             ? String(localized: "Excluir “\(items[0].name)” do simulador?")
             : String(localized: "Excluir \(items.count) itens do simulador?")
@@ -233,8 +250,7 @@ private struct SharedFilesTray: View {
     }
 
     private func reload() async {
-        guard let dataURL = simulator.dataURL else { return }
-        let items = await SimulatorFiles.items(in: dataURL)
+        guard let items = await store.sharedItems(for: simulator) else { return }
         if items != self.items { self.items = items }
         let validSelection = selection.intersection(items.map(\.id))
         if validSelection != selection { selection = validSelection }
@@ -253,7 +269,7 @@ private struct SharedItemTile: View {
                 .padding(4)
                 .background(.quaternary.opacity(isSelected ? 1 : 0), in: .rect(cornerRadius: 8, style: .continuous))
                 .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: item.location == .photos ? "photo" : "folder")
+                    Image(systemName: item.location.isPhotoLibrary ? "photo" : "folder")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 18, height: 18)
