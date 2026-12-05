@@ -6,7 +6,7 @@ public enum SimBuddyMCPServer {
     public static func run(transport: any Transport = StdioTransport(), bridgePath: String = AgentSocket.path) async {
         let connection = BridgeConnection(path: bridgePath)
         let server = Server(name: "SimBuddy", version: "1.0.0",
-                            instructions: "Use SimBuddy for simulator operations. Protection only covers this integration. Inspect describe_operations before executing. Client names are self-reported. Tests may modify or restart a simulator internally.",
+                            instructions: "Use SimBuddy for Apple simulator and Android emulator operations. Apple simulators use UDIDs; Android emulators use android:<AVD name>. Protection only covers this integration. Inspect describe_operations before executing: each operation lists the platforms it supports. Client names are self-reported. Tests may modify or restart a device internally.",
                             capabilities: .init(tools: .init()), configuration: .strict)
         await server.withMethodHandler(ListTools.self) { _ in
             .init(tools: tools)
@@ -23,7 +23,7 @@ public enum SimBuddyMCPServer {
                 if ["execute_operation", "run_tests"].contains(method) {
                     let operation = method == "run_tests" ? "test" : arguments["operation"]?.stringValue
                     guard let operation else { throw AgentFailure("operation is required.") }
-                    guard operation != "test" || method == "run_tests" else { throw AgentFailure("Use run_tests for Xcode tests.") }
+                    guard operation != "test" || method == "run_tests" else { throw AgentFailure("Use run_tests for tests.") }
                     let devices = try decode([String].self, from: arguments["devices"] ?? .array([]))
                     let parameters = try decode([String: String].self, from: arguments["parameters"] ?? .object([:]))
                     input = .init(operation: operation, devices: devices, parameters: parameters)
@@ -67,22 +67,22 @@ public enum SimBuddyMCPServer {
     }
     private static let string: Value = .object(["type": .string("string")])
     private static let devices: Value = .object(["type": .string("array"), "items": string,
-        "description": .string("Explicit simulator UDIDs. 'all' and 'booted' expand to known devices before authorization. Tests/captures require one device.")])
+        "description": .string("Explicit simulator UDIDs or Android emulator IDs (android:<AVD name>). 'all' and 'booted' expand to known devices that support the operation before authorization. Tests/captures require one device.")])
     private static let parameters: Value = .object(["type": .string("object"), "additionalProperties": string,
         "description": .string("Named string parameters from describe_operations. File paths must be absolute. Test filters are comma-separated.")])
 
     private static let tools: [Tool] = [
-        Tool(name: "list_simulators", description: "List available simulators with persisted protections.", inputSchema: object()),
-        Tool(name: "describe_operations", description: "List supported operations, categories and required/optional parameters. Rules can only be changed in the app.", inputSchema: object()),
-        Tool(name: "execute_operation", description: "Queue a classified simctl operation after checking every affected simulator. Returns operationID. No arbitrary commands or runtime changes.", inputSchema: object([
-            "operation": .object(["type": .string("string"), "enum": .array(OperationCatalog.definitions.filter { $0.name != "test" }.map { .string($0.name) })]),
+        Tool(name: "list_simulators", description: "List available Apple simulators and Android emulators (platform, state, ID) with persisted protections.", inputSchema: object()),
+        Tool(name: "describe_operations", description: "List supported operations, categories, platforms and required/optional parameters. Rules can only be changed in the app.", inputSchema: object()),
+        Tool(name: "execute_operation", description: "Queue a classified simctl or adb/emulator operation after checking every affected device. Returns operationID. No arbitrary commands or runtime changes.", inputSchema: object([
+            "operation": .object(["type": .string("string"), "enum": .array(OperationCatalog.operationNames.filter { $0 != "test" }.map { .string($0) })]),
             "devices": devices, "parameters": parameters
         ], required: ["operation"])),
-        Tool(name: "run_tests", description: "Run xcodebuild test or test-without-building on one explicit simulator. Parameters: projectPath, scheme, optional action, onlyTesting, skipTesting. Parallel testing is disabled. Xcode/scripts may change the destination internally.", inputSchema: object([
+        Tool(name: "run_tests", description: "Run tests on one explicit device. Apple: xcodebuild with projectPath (.xcodeproj/.xcworkspace), scheme, optional action, onlyTesting, skipTesting; parallel testing is disabled. Android: Gradle in projectPath (folder with gradlew) on a running emulator, optional task (default connectedDebugAndroidTest), onlyTesting, skipTesting as test classes. Build tools may change the destination internally.", inputSchema: object([
             "devices": devices, "parameters": parameters
         ], required: ["devices", "parameters"])),
-        Tool(name: "get_operation", description: "Get status, bounded output and xcresult path for an operation in this session.", inputSchema: object(["operationID": string], required: ["operationID"])),
-        Tool(name: "cancel_operation", description: "Cancel a queued operation or stop a running process group belonging to this session. Cancelling recordVideo finalizes the recording.", inputSchema: object(["operationID": string], required: ["operationID"]))
+        Tool(name: "get_operation", description: "Get status, bounded output and xcresult path (Apple tests) for an operation in this session.", inputSchema: object(["operationID": string], required: ["operationID"])),
+        Tool(name: "cancel_operation", description: "Cancel a queued operation or stop a running process group belonging to this session. Cancelling recordVideo finalizes Apple recordings; Android recordings stop after their seconds limit.", inputSchema: object(["operationID": string], required: ["operationID"]))
     ]
 }
 
