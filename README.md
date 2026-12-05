@@ -2,7 +2,7 @@
 
 # SimBuddy
 
-SimBuddy is a macOS tool that makes it easy to control and customize the status bar of Xcode simulators. It's ideal for developers and designers who need to simulate different status bar device states for screenshots or demos.
+SimBuddy is a macOS tool that makes it easy to control and customize the status bar of Xcode simulators and Android Studio emulators. It's ideal for developers and designers who need to simulate different status bar device states for screenshots or demos.
 
 > Compatible with macOS Tahoe 26 and later.
 
@@ -19,6 +19,16 @@ SimBuddy is a macOS tool that makes it easy to control and customize the status 
 - **Keyboard shortcuts:** ⌘R refreshes the list, ⌘O sends files to the selected simulator, ⌘↩ applies your changes and ⌘K clears them.
 - **Automatic updates:** The simulator list stays in sync as simulators boot or shut down (you can turn this off in Settings).
 - **Agent monitoring:** Track AI agent operations through a local MCP server, receive grouped notifications, and protect individual simulators from selected operations.
+- **Android emulators:** Android Studio virtual devices (AVDs) appear next to your simulators, with the same boot/shutdown, status bar, file sharing, protection and MCP features.
+
+## Android emulators
+
+SimBuddy lists every AVD in your Android Studio installation and drives it with the SDK’s own `adb` and `emulator` tools. No extra setup is needed when the SDK is in `~/Library/Android/sdk`; otherwise set `ANDROID_HOME` or choose the SDK folder in **Settings → Android**, where you can also hide emulators. AVDs are read from `ANDROID_AVD_HOME` or `~/.android/avd`. Physical Android devices are ignored.
+
+- **Lifecycle:** Booting opens the emulator window and waits until Android finishes starting. Shutting down closes the emulator; deleting removes the AVD and its data.
+- **Status bar:** Uses Android’s demo mode. Time (HH:MM), battery level and charging, Wi‑Fi and cellular bars are applied; the carrier name cannot be changed, and some system images ignore the cellular network type. **Clear** leaves demo mode.
+- **File sharing:** Images and videos go to `Pictures/SimBuddy` and are indexed for photo apps; other files go to `Download/SimBuddy`. Both can be removed from the tray.
+- **Agents:** Emulators use the ID `android:<AVD name>` (for example `android:Medium_Phone_API_37.0`). Protection, history and notifications work as for simulators.
 
 ## Agent monitoring
 
@@ -59,9 +69,11 @@ The connector is bundled with the app and uses the official Swift MCP SDK. It fo
 | `get_operation` | Status, bounded stdout/stderr and result bundle path for this session |
 | `cancel_operation` | Cancel a queued operation or stop its running process group |
 
-Operation inputs contain `operation`, `devices` (UDIDs) and `parameters` (named strings). `all` and `booted` expand into explicit available UDIDs before authorization. Captures and tests require one device; pairing requires explicit watch and phone UDIDs in that order. `unpair` and `pair_activate` use `pairID`. File paths must be absolute. Unknown parameters are refused, and rules are rechecked before queued operations execute.
+Operation inputs contain `operation`, `devices` (UDIDs or `android:<AVD name>`) and `parameters` (named strings). `all` and `booted` expand into explicit available UDIDs before authorization. Captures and tests require one device; pairing requires explicit watch and phone UDIDs in that order. `unpair` and `pair_activate` use `pairID`. File paths must be absolute. Unknown parameters are refused, and rules are rechecked before queued operations execute.
 
 The catalog covers boot/shutdown/reboot, creation/cloning/renaming/deletion/erasure, pairing, installed app queries and containers, app installation/launch/termination, app data replacement, photos/media, URLs, clipboard, simulated pushes, screenshots/video, location scenarios/waypoints, privacy permissions, status bar overrides, appearance/contrast/text size, screen configuration, keychain certificates/reset and verbose logging. New Xcode subcommands are refused until classified. Arbitrary `spawn`, alternate device sets, global runtime management and unclassified commands are unavailable.
+
+On Android emulators, `describe_operations` lists which operations each platform supports. Android supports boot/shutdown/reboot, erasure (shut down first) and deletion, installed packages and package info, `.apk` installation/uninstall/launch/termination, `clear_app_data`, media, URLs, screenshots and timed video recordings (`seconds`, default 30, up to 180), `location.set`, screen power and size, runtime permissions (`privacy.*` maps services such as `location`, `camera` and `photos` to Android permissions), status bar demo mode, appearance/contrast/text size, `getprop` and `logcat`. Creation, cloning, renaming, pairing, clipboard, pushes, keychain, location scenarios and other iOS-only operations are refused for emulators. Device shell arguments are quoted, package names are validated, and AVD files are only removed inside the AVD folder.
 
 Clipboard writes are read back for verification. Some Xcode runtimes report success from `simctl pbcopy` without retaining the text; SimBuddy reports these writes as failed instead of confirming an empty clipboard.
 
@@ -75,7 +87,9 @@ Example `execute_operation` arguments:
 }
 ```
 
-For `run_tests`, provide `devices` with one UDID and `parameters` containing `projectPath` (`.xcodeproj` or `.xcworkspace`) and `scheme`. Optional parameters are `action` (`test` or `test-without-building`), `onlyTesting` and `skipTesting` (comma-separated test identifiers). SimBuddy supplies the destination, disables parallel testing, and creates a unique `.xcresult` path. There is no free-form argument field.
+For Android emulators, `run_tests` runs Gradle in `projectPath` (the folder containing `gradlew`) on one running emulator, with optional `task` (default `connectedDebugAndroidTest`), and `onlyTesting`/`skipTesting` as comma-separated test classes (`com.example.LoginTest` or `com.example.LoginTest#method`). SimBuddy sets `ANDROID_SERIAL` and uses Android Studio’s bundled JDK when `JAVA_HOME` is not set. Results are in the operation output; no `.xcresult` is created.
+
+For `run_tests` on Apple simulators, provide `devices` with one UDID and `parameters` containing `projectPath` (`.xcodeproj` or `.xcworkspace`) and `scheme`. Optional parameters are `action` (`test` or `test-without-building`), `onlyTesting` and `skipTesting` (comma-separated test identifiers). SimBuddy supplies the destination, disables parallel testing, and creates a unique `.xcresult` path. There is no free-form argument field.
 
 All categories notify by default. Events from the same devices and session are grouped over 3 seconds; blocks and failures notify immediately. Use **Categories** to mute selected categories. Clicking an alert opens its history event. History includes operation names, timestamps, session names, affected simulators and outcomes; payloads, clipboard contents and process output are not persisted. Bounded process output is available in memory for the latest 100 completed operations until the app exits. Test result bundles remain in `~/Library/Application Support/SimBuddy/Agents/Results` for inspection.
 
@@ -89,6 +103,16 @@ xcodebuild -project SimBuddy.xcodeproj -scheme SimBuddy -destination 'platform=m
 ```
 
 The optional `disposableSimulatorSmokeTest` runs only with `SIMBUDDY_SMOKE_TESTS=1` in the test runner’s environment. It requires the iOS 27.0 runtime and iPhone 16 device type, creates its own simulator, verifies protection/capture/clipboard/settings, and removes only that device. Set `SIMBUDDY_SMOKE_PROJECT` to a disposable iOS project with a shared `Smoke` scheme to also exercise `run_tests`.
+
+`androidSmokeTestAgainstRunningEmulator` runs only with `SIMBUDDY_ANDROID_SMOKE_TESTS=1`. Boot any AVD first; the test reads its inventory, applies and clears the demo status bar, and takes a screenshot without changing the emulator’s data.
+
+```sh
+SIMBUDDY_ANDROID_SMOKE_TESTS=1 swift test --package-path AgentIntegration --filter androidSmoke
+```
+
+`androidLifecycleSmokeTest` runs only with `SIMBUDDY_ANDROID_LIFECYCLE_TESTS=1`. It shuts down, boots and reboots the first running AVD (or boots and shuts down the first AVD if none is running).
+
+Emulators started by SimBuddy open in their own window. Android Studio only embeds emulators it launches itself in **Running Devices**.
 
 ## Available Languages
 
