@@ -57,6 +57,7 @@ public final class ManagedProcess: AgentProcessRunning, @unchecked Sendable {
                                cancelled: lock.withLock { cancellationRequested })
         }
         if lock.withLock({ cancellationRequested }) { return failure("Cancelled before execution.") }
+        if command.detached { return spawnDetached(command) }
         let output = Pipe(), error = Pipe(), input = Pipe()
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         var actions: posix_spawn_file_actions_t?
@@ -74,8 +75,9 @@ public final class ManagedProcess: AgentProcessRunning, @unchecked Sendable {
         posix_spawn_file_actions_adddup2(&actions, input.fileHandleForReading.fileDescriptor, STDIN_FILENO)
         posix_spawn_file_actions_adddup2(&actions, output.fileHandleForWriting.fileDescriptor, STDOUT_FILENO)
         posix_spawn_file_actions_adddup2(&actions, error.fileHandleForWriting.fileDescriptor, STDERR_FILENO)
+        if let directory = command.workingDirectory { posix_spawn_file_actions_addchdir(&actions, directory) }
         let argv = ([command.executable] + command.arguments).map { strdup($0) } + [nil]
-        let environment = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        let environment = Self.environment(command)
         defer { argv.forEach { free($0) }; environment.forEach { free($0) } }
         var child: pid_t = 0
         let code = argv.withUnsafeBufferPointer { args in
@@ -90,6 +92,14 @@ public final class ManagedProcess: AgentProcessRunning, @unchecked Sendable {
         guard code == 0 else { return failure(String(cString: strerror(code))) }
         let shouldCancel = lock.withLock { pid = child; return cancellationRequested }
         if shouldCancel { interrupt(child) }
+        let timedOut = TimeoutFlag()
+        if let timeout = command.timeout {
+            let spawned = child
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [self] in
+                let running = lock.withLock { self.pid == spawned }
+                if running { timedOut.set(); interrupt(spawned) }
+            }
+        }
         let outputReader = BoundedReader(limit: outputLimit)
         let errorReader = BoundedReader(limit: outputLimit)
         let readers = DispatchGroup()
@@ -110,9 +120,61 @@ public final class ManagedProcess: AgentProcessRunning, @unchecked Sendable {
         let cancelled = lock.withLock { pid = nil; return cancellationRequested }
         readers.wait()
         let exitCode: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+        if timedOut.value && !cancelled {
+            return AgentProcessResult(exitCode: 124, output: outputReader.string,
+                                      errorOutput: errorReader.string + "\nTimed out after \(Int(command.timeout ?? 0)) seconds.",
+                                      truncated: outputReader.truncated || errorReader.truncated)
+        }
         return AgentProcessResult(exitCode: exitCode, output: outputReader.string, errorOutput: errorReader.string,
                                   truncated: outputReader.truncated || errorReader.truncated, cancelled: cancelled)
     }
+
+    private static func environment(_ command: AgentCommand) -> [UnsafeMutablePointer<CChar>?] {
+        ProcessInfo.processInfo.environment.merging(command.environment) { _, new in new }
+            .map { strdup("\($0.key)=\($0.value)") } + [nil]
+    }
+
+    private func spawnDetached(_ command: AgentCommand) -> AgentProcessResult {
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        posix_spawn_file_actions_init(&actions)
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        var defaults = sigset_t(), mask = sigset_t()
+        sigemptyset(&defaults); sigemptyset(&mask)
+        for signal in [SIGINT, SIGTERM, SIGPIPE, SIGHUP] { sigaddset(&defaults, signal) }
+        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        posix_spawnattr_setsigmask(&attributes, &mask)
+        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        if let directory = command.workingDirectory { posix_spawn_file_actions_addchdir(&actions, directory) }
+        let argv = ([command.executable] + command.arguments).map { strdup($0) } + [nil]
+        let environment = Self.environment(command)
+        defer { argv.forEach { free($0) }; environment.forEach { free($0) } }
+        var child: pid_t = 0
+        let code = argv.withUnsafeBufferPointer { args in
+            environment.withUnsafeBufferPointer { env in
+                posix_spawn(&child, command.executable, &actions, &attributes,
+                            UnsafeMutablePointer(mutating: args.baseAddress!), UnsafeMutablePointer(mutating: env.baseAddress!))
+            }
+        }
+        guard code == 0 else { return AgentProcessResult(exitCode: -1, errorOutput: String(cString: strerror(code))) }
+        let spawned = child
+        Thread.detachNewThread {
+            var status: Int32 = 0
+            while waitpid(spawned, &status, 0) < 0 && errno == EINTR {}
+        }
+        return AgentProcessResult(exitCode: 0, output: "Started process \(child).")
+    }
+}
+
+private final class TimeoutFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool { lock.withLock { flag } }
+    func set() { lock.withLock { flag = true } }
 }
 
 private final class BoundedReader: @unchecked Sendable {

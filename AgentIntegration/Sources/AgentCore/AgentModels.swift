@@ -98,13 +98,43 @@ public struct AgentBridgeResponse: Codable, Sendable {
     }
 }
 
+public enum AgentPlatform: String, Codable, CaseIterable, Sendable {
+    case apple, android
+}
+
+public struct AndroidDeviceInfo: Codable, Hashable, Sendable {
+    public let avdID: String
+    public let avdPath: String
+    public let apiLevel: String?
+    public let deviceName: String?
+    public let serial: String?
+    public init(avdID: String, avdPath: String, apiLevel: String? = nil, deviceName: String? = nil, serial: String? = nil) {
+        self.avdID = avdID; self.avdPath = avdPath; self.apiLevel = apiLevel; self.deviceName = deviceName; self.serial = serial
+    }
+    public var port: Int? { serial.flatMap(AndroidInventory.port(fromSerial:)) }
+}
+
 public struct AgentDevice: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let name: String
     public let state: String
     public let runtime: String
-    public init(id: String, name: String, state: String, runtime: String) {
+    public let platform: AgentPlatform
+    public let android: AndroidDeviceInfo?
+    public init(id: String, name: String, state: String, runtime: String,
+                platform: AgentPlatform = .apple, android: AndroidDeviceInfo? = nil) {
         self.id = id; self.name = name; self.state = state; self.runtime = runtime
+        self.platform = platform; self.android = android
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        state = try container.decode(String.self, forKey: .state)
+        runtime = try container.decode(String.self, forKey: .runtime)
+        platform = try container.decodeIfPresent(AgentPlatform.self, forKey: .platform) ?? .apple
+        android = try container.decodeIfPresent(AndroidDeviceInfo.self, forKey: .android)
     }
 }
 
@@ -117,8 +147,18 @@ public struct AgentPair: Codable, Equatable, Sendable {
 public struct AgentInventory: Equatable, Sendable {
     public var devices: [AgentDevice]
     public var pairs: [String: AgentPair]
-    public init(devices: [AgentDevice], pairs: [String: AgentPair] = [:]) {
-        self.devices = devices; self.pairs = pairs
+    public var android: AndroidToolchain?
+    public var reservedAndroidPorts: Set<Int>
+    public init(devices: [AgentDevice], pairs: [String: AgentPair] = [:],
+                android: AndroidToolchain? = nil, reservedAndroidPorts: Set<Int> = []) {
+        self.devices = devices; self.pairs = pairs; self.android = android; self.reservedAndroidPorts = reservedAndroidPorts
+    }
+
+    public func merging(android devices: [AgentDevice], toolchain: AndroidToolchain?) -> Self {
+        var result = self
+        result.devices = (self.devices.filter { $0.platform != .android } + devices).sorted { $0.id < $1.id }
+        result.android = toolchain
+        return result
     }
 
     public static func decode(_ data: Data) throws -> Self {
